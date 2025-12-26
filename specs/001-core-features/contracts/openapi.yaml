@@ -1,0 +1,848 @@
+openapi: 3.0.3
+info:
+  title: RFP (Resume Feedback Platform) API
+  description: |
+    익명 이력서 피드백 플랫폼 API
+
+    ## 인증
+    - OAuth 전용 인증 (Google, Kakao, Naver)
+    - 모든 엔드포인트는 인증 필요 (로그인 제외)
+    - Bearer token 사용
+
+    ## 익명성
+    - 피드백 작성자/수신자 신원 비노출
+    - API 응답에 작성자 정보 포함되지 않음
+  version: 1.0.0
+  contact:
+    name: RFP Team
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Development server
+  - url: https://api.rfp.example.com/v1
+    description: Production server
+
+tags:
+  - name: Auth
+    description: OAuth 인증
+  - name: Packages
+    description: 지원서 세트 관리
+  - name: Feed
+    description: 피드 조회
+  - name: Comments
+    description: 단락별 댓글
+  - name: Feedback
+    description: 총평
+  - name: Reports
+    description: 신고
+  - name: Users
+    description: 사용자 관리
+
+paths:
+  # ============ Auth ============
+  /auth/{provider}:
+    get:
+      tags: [Auth]
+      summary: OAuth 로그인 시작
+      description: OAuth 제공자 인증 페이지로 리다이렉트
+      operationId: initiateOAuth
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [google, kakao, naver]
+      responses:
+        '302':
+          description: OAuth 제공자로 리다이렉트
+
+  /auth/{provider}/callback:
+    get:
+      tags: [Auth]
+      summary: OAuth 콜백
+      description: OAuth 인증 완료 후 콜백 처리
+      operationId: handleOAuthCallback
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [google, kakao, naver]
+        - name: code
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 로그인 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: 로그아웃
+      operationId: logout
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 로그아웃 성공
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: 현재 사용자 정보
+      operationId: getCurrentUser
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 사용자 정보
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ============ Packages ============
+  /packages:
+    get:
+      tags: [Packages]
+      summary: 내 지원서 세트 목록
+      operationId: listMyPackages
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 지원서 세트 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  packages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PackageSummary'
+                  count:
+                    type: integer
+
+    post:
+      tags: [Packages]
+      summary: 지원서 세트 생성
+      description: |
+        이력서, 자기소개서, 포트폴리오 중 최소 하나 필요.
+        개인정보 확인 알럿 후 동의 체크 필수.
+      operationId: createPackage
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePackageRequest'
+      responses:
+        '201':
+          description: 생성 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Package'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          description: 최대 5개 초과 또는 동의 누락
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /packages/{packageId}:
+    get:
+      tags: [Packages]
+      summary: 지원서 세트 상세 조회
+      operationId: getPackage
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/packageId'
+      responses:
+        '200':
+          description: 지원서 세트 상세
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Packages]
+      summary: 지원서 세트 삭제
+      description: 관련 모든 댓글 및 총평도 함께 삭제
+      operationId: deletePackage
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/packageId'
+      responses:
+        '204':
+          description: 삭제 성공
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ============ Feed ============
+  /feed:
+    get:
+      tags: [Feed]
+      summary: 피드백 요청 피드
+      description: 다른 사용자의 지원서 세트 목록 (익명)
+      operationId: getFeed
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            type: string
+          description: 페이지네이션 커서
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 50
+      responses:
+        '200':
+          description: 피드 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FeedItem'
+                  nextCursor:
+                    type: string
+                    nullable: true
+
+  # ============ Comments ============
+  /packages/{packageId}/paragraphs/{paragraphId}/comments:
+    get:
+      tags: [Comments]
+      summary: 단락별 댓글 조회
+      operationId: listComments
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/packageId'
+        - $ref: '#/components/parameters/paragraphId'
+      responses:
+        '200':
+          description: 댓글 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  comments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Comment'
+
+    post:
+      tags: [Comments]
+      summary: 댓글 작성
+      description: 최소 20자 이상, 자신의 지원서에는 작성 불가
+      operationId: createComment
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/packageId'
+        - $ref: '#/components/parameters/paragraphId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCommentRequest'
+      responses:
+        '201':
+          description: 댓글 생성 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: 자신의 지원서에 댓글 불가
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ============ Feedback ============
+  /packages/{packageId}/feedback:
+    get:
+      tags: [Feedback]
+      summary: 지원서 세트 총평 목록
+      operationId: listFeedback
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/packageId'
+        - name: targetType
+          in: query
+          schema:
+            type: string
+            enum: [resume, cover_letter, portfolio, package]
+          description: 총평 대상 필터
+      responses:
+        '200':
+          description: 총평 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  feedback:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OverallFeedback'
+
+    post:
+      tags: [Feedback]
+      summary: 총평 작성
+      description: 최소 50자 이상, 자신의 지원서에는 작성 불가
+      operationId: createFeedback
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/packageId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFeedbackRequest'
+      responses:
+        '201':
+          description: 총평 생성 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverallFeedback'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: 자신의 지원서에 총평 불가
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ============ My Feedback ============
+  /me/feedback/received:
+    get:
+      tags: [Feedback]
+      summary: 받은 피드백 목록
+      operationId: listReceivedFeedback
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 받은 피드백 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  feedback:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReceivedFeedback'
+
+  /me/feedback/given:
+    get:
+      tags: [Feedback]
+      summary: 작성한 피드백 목록
+      operationId: listGivenFeedback
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 작성한 피드백 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  comments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Comment'
+                  feedback:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OverallFeedback'
+
+  # ============ Reports ============
+  /reports:
+    post:
+      tags: [Reports]
+      summary: 콘텐츠 신고
+      description: 댓글 또는 총평 신고. 3회 이상 신고 시 자동 숨김.
+      operationId: createReport
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReportRequest'
+      responses:
+        '201':
+          description: 신고 접수 완료
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: 이미 신고함
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ============ Users ============
+  /me/oauth-accounts:
+    get:
+      tags: [Users]
+      summary: 연결된 OAuth 계정 목록
+      operationId: listOAuthAccounts
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OAuth 계정 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accounts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OAuthAccountSummary'
+
+  /me/oauth-accounts/{provider}:
+    delete:
+      tags: [Users]
+      summary: OAuth 계정 연결 해제
+      description: 최소 1개의 OAuth 계정은 유지해야 함
+      operationId: unlinkOAuthAccount
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [google, kakao, naver]
+      responses:
+        '204':
+          description: 연결 해제 성공
+        '400':
+          description: 마지막 OAuth 계정은 해제 불가
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    packageId:
+      name: packageId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    paragraphId:
+      name: paragraphId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: 잘못된 요청
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: 인증 필요
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: 권한 없음
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: 리소스 없음
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: 에러 코드
+        message:
+          type: string
+          description: 에러 메시지
+        details:
+          type: object
+          additionalProperties: true
+
+    AuthResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+          description: 토큰 만료 시간 (초)
+        user:
+          $ref: '#/components/schemas/User'
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        createdAt:
+          type: string
+          format: date-time
+        linkedProviders:
+          type: array
+          items:
+            type: string
+            enum: [google, kakao, naver]
+
+    OAuthAccountSummary:
+      type: object
+      properties:
+        provider:
+          type: string
+          enum: [google, kakao, naver]
+        email:
+          type: string
+        linkedAt:
+          type: string
+          format: date-time
+
+    CreatePackageRequest:
+      type: object
+      required:
+        - consents
+      properties:
+        title:
+          type: string
+          maxLength: 200
+        resume:
+          type: object
+          properties:
+            content:
+              type: string
+              description: 마크다운 내용
+        coverLetter:
+          type: object
+          properties:
+            content:
+              type: string
+              description: 마크다운 내용
+        portfolio:
+          type: object
+          properties:
+            url:
+              type: string
+              format: uri
+            description:
+              type: string
+        consents:
+          type: object
+          required:
+            - termsOfService
+            - privacyPolicy
+            - thirdPartyDisclosure
+          properties:
+            termsOfService:
+              type: boolean
+            privacyPolicy:
+              type: boolean
+            thirdPartyDisclosure:
+              type: boolean
+
+    Package:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        status:
+          type: string
+          enum: [active, hidden, deleted]
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+
+    PackageSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        hasResume:
+          type: boolean
+        hasCoverLetter:
+          type: boolean
+        hasPortfolio:
+          type: boolean
+        commentCount:
+          type: integer
+        feedbackCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+
+    PackageDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        resume:
+          $ref: '#/components/schemas/Document'
+        coverLetter:
+          $ref: '#/components/schemas/Document'
+        portfolio:
+          $ref: '#/components/schemas/Portfolio'
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        isOwner:
+          type: boolean
+          description: 본인 지원서 여부
+
+    Document:
+      type: object
+      nullable: true
+      properties:
+        id:
+          type: string
+          format: uuid
+        paragraphs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Paragraph'
+
+    Paragraph:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderIndex:
+          type: integer
+        content:
+          type: string
+        commentCount:
+          type: integer
+
+    Portfolio:
+      type: object
+      nullable: true
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        description:
+          type: string
+
+    FeedItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        hasResume:
+          type: boolean
+        hasCoverLetter:
+          type: boolean
+        hasPortfolio:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateCommentRequest:
+      type: object
+      required:
+        - content
+      properties:
+        content:
+          type: string
+          minLength: 20
+          description: 댓글 내용 (최소 20자)
+
+    Comment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        content:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateFeedbackRequest:
+      type: object
+      required:
+        - targetType
+        - content
+      properties:
+        targetType:
+          type: string
+          enum: [resume, cover_letter, portfolio, package]
+        targetId:
+          type: string
+          format: uuid
+          description: 서류별 총평인 경우 해당 서류 ID
+        content:
+          type: string
+          minLength: 50
+          description: 총평 내용 (최소 50자)
+
+    OverallFeedback:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        targetType:
+          type: string
+          enum: [resume, cover_letter, portfolio, package]
+        content:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ReceivedFeedback:
+      type: object
+      properties:
+        packageId:
+          type: string
+          format: uuid
+        packageTitle:
+          type: string
+        comments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Comment'
+        feedback:
+          type: array
+          items:
+            $ref: '#/components/schemas/OverallFeedback'
+
+    CreateReportRequest:
+      type: object
+      required:
+        - targetType
+        - targetId
+        - reason
+      properties:
+        targetType:
+          type: string
+          enum: [comment, overall_feedback]
+        targetId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          enum: [spam, harassment, inappropriate, personal_info, other]
+        description:
+          type: string
+          maxLength: 500
