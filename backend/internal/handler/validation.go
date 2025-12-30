@@ -108,7 +108,8 @@ func (v *Validator) HasErrors() bool {
 
 func (v *Validator) Validate(c echo.Context) error {
 	if v.HasErrors() {
-		return ValidationError(c, "Validation failed", v.errors.ToMap())
+		ValidationError(c, "Validation failed", v.errors.ToMap())
+		return echo.ErrBadRequest // Return non-nil error to stop handler execution
 	}
 	return nil
 }

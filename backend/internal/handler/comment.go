@@ -47,7 +47,7 @@ func (h *CommentHandler) Create(c echo.Context) error {
 	}
 
 	v := NewValidator()
-	v.MinLength("content", req.Content, 20, "Comment must be at least 20 characters")
+	v.MinLength("content", req.Content, 5, "Comment must be at least 5 characters")
 	if err := v.Validate(c); err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (h *CommentHandler) Create(c echo.Context) error {
 	)
 	if err != nil {
 		if errors.Is(err, service.ErrCommentTooShort) {
-			return BadRequest(c, "Comment must be at least 20 characters")
+			return BadRequest(c, "Comment must be at least 5 characters")
 		}
 		if errors.Is(err, service.ErrSelfComment) {
 			return Forbidden(c, "Cannot comment on your own document")

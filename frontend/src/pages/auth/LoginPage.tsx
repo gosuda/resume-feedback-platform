@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import OAuthButtons from '@/components/auth/OAuthButtons'
+// OAuth는 현재 비활성화됨 - 나중에 활성화하려면 아래 주석 해제
+// import OAuthButtons from '@/components/auth/OAuthButtons'
 import { loginAsGuest, getErrorMessage } from '@/services/api'
 import { useAuthStore } from '@/store/authStore'
 
@@ -39,25 +40,27 @@ export default function LoginPage() {
       <p style={{ marginBottom: '2rem', textAlign: 'center', maxWidth: '400px' }}>
         개발자를 위한 익명 이력서 피드백 플랫폼입니다.
         <br />
-        소셜 로그인 또는 게스트로 시작하세요.
+        게스트로 바로 시작할 수 있습니다.
       </p>
+      {/* OAuth 버튼 - 나중에 활성화하려면 아래 주석 해제
       <OAuthButtons />
       <div style={{ margin: '1rem 0', color: '#666' }}>또는</div>
+      */}
       <button
         onClick={handleGuestLogin}
         disabled={isLoading}
         style={{
           padding: '0.75rem 2rem',
-          border: '1px solid #444',
+          border: 'none',
           borderRadius: '4px',
-          background: 'transparent',
+          background: '#4285F4',
           color: '#fff',
           fontSize: '1rem',
           cursor: isLoading ? 'not-allowed' : 'pointer',
           opacity: isLoading ? 0.7 : 1,
         }}
       >
-        {isLoading ? '로그인 중...' : '게스트로 시작하기'}
+        {isLoading ? '로그인 중...' : '시작하기'}
       </button>
       {error && (
         <p style={{ marginTop: '1rem', color: '#ef4444', fontSize: '0.875rem' }}>
