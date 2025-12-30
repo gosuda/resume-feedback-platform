@@ -1,0 +1,43 @@
+# Git
+.git/
+.gitignore
+
+# Dependencies
+node_modules/
+vendor/
+
+# Build
+dist/
+build/
+bin/
+
+# IDE
+.vscode/
+.idea/
+
+# Documentation
+*.md
+docs/
+specs/
+
+# Environment
+.env*
+!.env.example
+
+# Logs
+*.log
+logs/
+
+# Coverage
+coverage/
+coverage.out
+coverage.html
+
+# Test
+tests/
+*_test.go
+
+# Docker
+Dockerfile*
+docker-compose*.yml
+.dockerignore
